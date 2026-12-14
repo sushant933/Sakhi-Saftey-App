@@ -149,13 +149,13 @@ public class SakhiBackgroundService extends Service {
         }
     }
 
-    private boolean isOwnerVoiceMatched() {
+private boolean isOwnerVoiceMatched() {
         boolean isRegistered = prefs.getBoolean("voice_registered", false);
         if (!isRegistered) return true;
-        float savedRms = prefs.getFloat("owner_rms", 0.05f);
-        float normalizedCurrent = Math.max(0.01f, (lastPeakRms + 2.0f) / 14.0f);
+        float savedRms = prefs.getFloat("owner_rms", 0.15f);
+        float normalizedCurrent = Math.max(0.05f, Math.min(1.0f, (lastPeakRms + 2.0f) / 12.0f));
         float diff = Math.abs(savedRms - normalizedCurrent);
-        return diff <= 0.35f;
+        return diff <= 0.65f;
     }
 
     private void executeEmergencySOS() {
