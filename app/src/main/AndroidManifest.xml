@@ -31,4 +31,4 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
     </application>
-</manifest>
+</manifest><uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
