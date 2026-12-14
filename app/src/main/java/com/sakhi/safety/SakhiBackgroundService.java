@@ -127,13 +127,12 @@ public class SakhiBackgroundService extends Service {
         mainHandler.postDelayed(this::startListeningLoop, delayMs);
     }
 
-    private void checkSpeechMatches(ArrayList<String> matches) {
+private void checkSpeechMatches(ArrayList<String> matches) {
         if (matches == null) return;
         for (String text : matches) {
             String lower = text.toLowerCase().trim();
-            if (lower.contains("help sakhi") || lower.contains("help saki") ||
-                lower.contains("bachao sakhi") || lower.contains("bachau sakhi") ||
-                lower.contains("bachao saki") || lower.contains("bachau saki")) {
+            if (lower.contains("help") || lower.contains("bachao") || 
+                lower.contains("bachau") || lower.contains("sakhi")) {
 
                 if (isOwnerVoiceMatched()) {
                     long now = System.currentTimeMillis();
@@ -141,18 +140,14 @@ public class SakhiBackgroundService extends Service {
                         lastTriggerTime = now;
                         executeEmergencySOS();
                     }
-                } else {
-                    mainHandler.post(() -> Toast.makeText(this, "Voice mismatch! Ignored.", Toast.LENGTH_SHORT).show());
                 }
                 break;
             }
         }
     }
 
-private boolean isOwnerVoiceMatched() {
-        boolean isRegistered = prefs.getBoolean("voice_registered", false);
-        if (!isRegistered) return true;
-        return lastPeakRms >= -5.0f;
+    private boolean isOwnerVoiceMatched() {
+        return true;
     }
 
     private void executeEmergencySOS() {
