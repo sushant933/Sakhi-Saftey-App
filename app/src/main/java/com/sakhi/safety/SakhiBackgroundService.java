@@ -152,10 +152,7 @@ public class SakhiBackgroundService extends Service {
 private boolean isOwnerVoiceMatched() {
         boolean isRegistered = prefs.getBoolean("voice_registered", false);
         if (!isRegistered) return true;
-        float savedRms = prefs.getFloat("owner_rms", 0.15f);
-        float normalizedCurrent = Math.max(0.05f, Math.min(1.0f, (lastPeakRms + 2.0f) / 12.0f));
-        float diff = Math.abs(savedRms - normalizedCurrent);
-        return diff <= 0.65f;
+        return lastPeakRms >= -5.0f;
     }
 
     private void executeEmergencySOS() {
