@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#12101E"
+    android:padding="20dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:gravity="center_horizontal">
+
+        <ImageView
+            android:layout_width="90dp"
+            android:layout_height="90dp"
+            android:src="@drawable/ic_launcher"
+            android:layout_marginTop="10dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="SAKHI"
+            android:textColor="#FFB88C"
+            android:textSize="28sp"
+            android:textStyle="bold"
+            android:layout_marginTop="8dp" />
+
+        <TextView
+            android:id="@+id/tvStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Protection Status: OFF"
+            android:textColor="#A0A0B8"
+            android:textSize="14sp"
+            android:layout_marginBottom="20dp" />
+
+        <EditText
+            android:id="@+id/etPhone"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:hint="Enter Emergency Number (e.g. +919876543210)"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#8888A0"
+            android:background="#1E1B30"
+            android:padding="14dp"
+            android:inputType="phone" />
+
+        <Button
+            android:id="@+id/btnSaveNumber"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="Save Emergency Number"
+            android:backgroundTint="#3B3363"
+            android:textColor="#FFFFFF"
+            android:layout_marginTop="10dp" />
+
+        <Button
+            android:id="@+id/btnRegisterVoice"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:text="Register My Voice Lock (Say 'Help Sakhi')"
+            android:backgroundTint="#6A3093"
+            android:textColor="#FFFFFF"
+            android:layout_marginTop="14dp" />
+
+        <TextView
+            android:id="@+id/tvVoiceStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Voice Lock: Not Registered (Any voice allowed)"
+            android:textColor="#FFB88C"
+            android:textSize="12sp"
+            android:layout_marginTop="6dp" />
+
+        <Button
+            android:id="@+id/btnToggleService"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:text="START BACKGROUND PROTECTION"
+            android:backgroundTint="#00897B"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
+            android:layout_marginTop="20dp" />
+
+        <Button
+            android:id="@+id/btnSosNow"
+            android:layout_width="match_parent"
+            android:layout_height="68dp"
+            android:text="ONE-TAP SOS EMERGENCY"
+            android:backgroundTint="#D32F2F"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:layout_marginTop="22dp" />
+
+    </LinearLayout>
+</ScrollView>
