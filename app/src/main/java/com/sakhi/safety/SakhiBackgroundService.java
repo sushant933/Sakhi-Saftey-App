@@ -30,7 +30,6 @@ public class SakhiBackgroundService extends Service {
 
     private static final String CHANNEL_ID = "SakhiSafetyChannel";
     private SpeechRecognizer speechRecognizer;
-    private Intent recognizerIntent;
     private Handler mainHandler;
     private SharedPreferences prefs;
     private long lastTriggerTime = 0;
@@ -45,7 +44,7 @@ public class SakhiBackgroundService extends Service {
         startForeground(1, buildNotification("Sakhi Active: Say 'Help Sakhi'"));
 
         isServiceRunning = true;
-        initRecognizer();
+        startFreshListening();
     }
 
     @Override
@@ -71,15 +70,17 @@ public class SakhiBackgroundService extends Service {
                 .build();
     }
 
-    private void initRecognizer() {
+    private void startFreshListening() {
         if (!isServiceRunning) return;
         mainHandler.post(() -> {
             try {
                 if (speechRecognizer != null) {
+                    speechRecognizer.cancel();
                     speechRecognizer.destroy();
+                    speechRecognizer = null;
                 }
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
-                recognizerIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(getApplicationContext());
+                Intent recognizerIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
                 recognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
                 recognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
                 recognizerIntent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
@@ -93,14 +94,13 @@ public class SakhiBackgroundService extends Service {
 
                     @Override
                     public void onError(int error) {
-                        // 1.5 सेकंड का गैप ताकि फोन हैंग न हो
-                        restartSafely(1500);
+                        scheduleNextListen(800);
                     }
 
                     @Override
                     public void onResults(Bundle results) {
                         checkWords(results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
-                        restartSafely(500);
+                        scheduleNextListen(400);
                     }
 
                     @Override
@@ -113,29 +113,31 @@ public class SakhiBackgroundService extends Service {
 
                 speechRecognizer.startListening(recognizerIntent);
             } catch (Exception e) {
-                restartSafely(2000);
+                scheduleNextListen(1200);
             }
         });
     }
 
-    private void restartSafely(long delay) {
+    private void scheduleNextListen(long delayMs) {
         if (!isServiceRunning) return;
         mainHandler.removeCallbacksAndMessages(null);
-        mainHandler.postDelayed(this::initRecognizer, delay);
+        mainHandler.postDelayed(this::startFreshListening, delayMs);
     }
 
     private void checkWords(ArrayList<String> matches) {
-        if (matches == null) return;
+        if (matches == null || matches.isEmpty()) return;
         for (String text : matches) {
             String lower = text.toLowerCase().trim();
-            if (lower.contains("help sakhi") || lower.contains("bachao sakhi") || lower.contains("bachau sakhi")) {
+            if (lower.contains("help") || lower.contains("sakhi") || lower.contains("saki")
+                    || lower.contains("bachao") || lower.contains("bachau") || lower.contains("save me")) {
                 long now = System.currentTimeMillis();
-                if (now - lastTriggerTime > 10000) {
+                if (now - lastTriggerTime > 6000) {
                     lastTriggerTime = now;
                     mainHandler.post(() -> {
-                        Toast.makeText(this, "SOS: " + text, Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, "SOS Triggered: " + text, Toast.LENGTH_LONG).show();
                         executeSOS();
                     });
+                    scheduleNextListen(8000);
                 }
                 break;
             }
@@ -181,7 +183,10 @@ public class SakhiBackgroundService extends Service {
         isServiceRunning = false;
         mainHandler.removeCallbacksAndMessages(null);
         if (speechRecognizer != null) {
-            try { speechRecognizer.destroy(); } catch (Exception ignored) {}
+            try {
+                speechRecognizer.cancel();
+                speechRecognizer.destroy();
+            } catch (Exception ignored) {}
         }
         super.onDestroy();
     }
