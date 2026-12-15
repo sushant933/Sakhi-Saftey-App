@@ -41,10 +41,15 @@ public class SakhiBackgroundService extends Service {
         prefs = getSharedPreferences("SakhiPrefs", MODE_PRIVATE);
         mainHandler = new Handler(Looper.getMainLooper());
         createNotificationChannel();
-        startForeground(1, buildNotification("Sakhi Active: Say 'Help Sakhi'"));
+        startForeground(1, buildNotification("Sakhi Guard ON: Say 'Help' or 'Bachao'"));
 
         isServiceRunning = true;
-        startFreshListening();
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            Toast.makeText(this, "ERROR: Google Speech Service Not Available on Phone!", Toast.LENGTH_LONG).show();
+        } else {
+            Toast.makeText(this, "Sakhi Mic Listening Started...", Toast.LENGTH_SHORT).show();
+            startFreshListening();
+        }
     }
 
     @Override
@@ -94,7 +99,11 @@ public class SakhiBackgroundService extends Service {
 
                     @Override
                     public void onError(int error) {
-                        scheduleNextListen(800);
+                        // Error 6 = No speech, Error 7 = No match (ye normal hain, inka popup nahi dikhayenge)
+                        if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                            Toast.makeText(SakhiBackgroundService.this, "Mic Error Code: " + error, Toast.LENGTH_SHORT).show();
+                        }
+                        scheduleNextListen(700);
                     }
 
                     @Override
@@ -113,6 +122,7 @@ public class SakhiBackgroundService extends Service {
 
                 speechRecognizer.startListening(recognizerIntent);
             } catch (Exception e) {
+                Toast.makeText(this, "Mic Exception: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                 scheduleNextListen(1200);
             }
         });
@@ -126,17 +136,17 @@ public class SakhiBackgroundService extends Service {
 
     private void checkWords(ArrayList<String> matches) {
         if (matches == null || matches.isEmpty()) return;
+        String heard = matches.get(0);
+        Toast.makeText(this, "Heard: " + heard, Toast.LENGTH_SHORT).show();
+
         for (String text : matches) {
             String lower = text.toLowerCase().trim();
             if (lower.contains("help") || lower.contains("sakhi") || lower.contains("saki")
-                    || lower.contains("bachao") || lower.contains("bachau") || lower.contains("save me")) {
+                    || lower.contains("bachao") || lower.contains("bachau") || lower.contains("save")) {
                 long now = System.currentTimeMillis();
                 if (now - lastTriggerTime > 6000) {
                     lastTriggerTime = now;
-                    mainHandler.post(() -> {
-                        Toast.makeText(this, "SOS Triggered: " + text, Toast.LENGTH_LONG).show();
-                        executeSOS();
-                    });
+                    mainHandler.post(this::executeSOS);
                     scheduleNextListen(8000);
                 }
                 break;
@@ -146,7 +156,10 @@ public class SakhiBackgroundService extends Service {
 
     private void executeSOS() {
         String number = prefs.getString("emergency_number", "");
-        if (number.isEmpty()) return;
+        if (number.isEmpty()) {
+            Toast.makeText(this, "Save Emergency Number First!", Toast.LENGTH_LONG).show();
+            return;
+        }
 
         String locationLink = "Location Unavailable";
         try {
@@ -174,7 +187,9 @@ public class SakhiBackgroundService extends Service {
                 callIntent.setData(Uri.parse("tel:" + number));
                 callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(callIntent);
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                Toast.makeText(this, "Call Blocked: Enable 'Display over other apps'", Toast.LENGTH_LONG).show();
+            }
         }
     }
 
