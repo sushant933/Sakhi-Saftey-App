@@ -1,6 +1,7 @@
 package com.sakhi.safety;
 
 import android.Manifest;
+import android.app.ActivityManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -28,6 +29,7 @@ import android.widget.Toast;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import java.util.ArrayList;
+import java.util.List;
 
 public class SakhiBackgroundService extends Service {
 
@@ -37,8 +39,7 @@ public class SakhiBackgroundService extends Service {
     private Handler mainHandler;
     private SharedPreferences prefs;
     private long lastTriggerTime = 0;
-    private boolean isServiceRunning = false;
-
+    private volatile boolean isServiceRunning = false;
     private Thread audioMonitorThread;
 
     @Override
@@ -47,12 +48,11 @@ public class SakhiBackgroundService extends Service {
         prefs = getSharedPreferences("SakhiPrefs", MODE_PRIVATE);
         mainHandler = new Handler(Looper.getMainLooper());
         createNotificationChannel();
-        startForeground(1, buildNotification("Sakhi Background Guard Active (Help Sakhi SOS)"));
+        startForeground(1, buildNotification("Sakhi Guard Active (Foreground + Background)"));
 
         isServiceRunning = true;
         setupSpeechRecognizer();
-        startListeningLoop();
-        startBackgroundAudioMonitor();
+        startSmartModeManager();
     }
 
     @Override
@@ -78,7 +78,21 @@ public class SakhiBackgroundService extends Service {
                 .build();
     }
 
-    // 1. Aapka Original Speech Recognition (Ab sirf "Help Sakhi" / "Bachao Sakhi" pe chalega)
+    private boolean isAppInForeground() {
+        ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        if (am == null) return false;
+        List<ActivityManager.RunningAppProcessInfo> processes = am.getRunningAppProcesses();
+        if (processes == null) return false;
+        String pkg = getPackageName();
+        for (ActivityManager.RunningAppProcessInfo p : processes) {
+            if (p.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+                    && p.processName.equals(pkg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void setupSpeechRecognizer() {
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
@@ -96,13 +110,17 @@ public class SakhiBackgroundService extends Service {
 
                 @Override
                 public void onError(int error) {
-                    restartListeningDelayed(1200);
+                    if (isAppInForeground()) {
+                        mainHandler.postDelayed(() -> startSpeechIfForeground(), 800);
+                    }
                 }
 
                 @Override
                 public void onResults(Bundle results) {
                     checkSpeechMatches(results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
-                    restartListeningDelayed(500);
+                    if (isAppInForeground()) {
+                        mainHandler.postDelayed(() -> startSpeechIfForeground(), 300);
+                    }
                 }
 
                 @Override
@@ -115,22 +133,19 @@ public class SakhiBackgroundService extends Service {
         }
     }
 
-    private void startListeningLoop() {
+    private void startSpeechIfForeground() {
         if (!isServiceRunning || speechRecognizer == null) return;
-        try {
-            speechRecognizer.startListening(recognizerIntent);
-        } catch (Exception e) {
-            restartListeningDelayed(1500);
+        if (isAppInForeground()) {
+            try {
+                speechRecognizer.startListening(recognizerIntent);
+            } catch (Exception ignored) {}
+        } else {
+            try {
+                speechRecognizer.cancel();
+            } catch (Exception ignored) {}
         }
     }
 
-    private void restartListeningDelayed(long delayMs) {
-        if (!isServiceRunning) return;
-        mainHandler.removeCallbacksAndMessages(null);
-        mainHandler.postDelayed(this::startListeningLoop, delayMs);
-    }
-
-    // Sirf "Help Sakhi" ya "Bachao Sakhi" bolne par trigger hoga
     private void checkSpeechMatches(ArrayList<String> matches) {
         if (matches == null) return;
         for (String text : matches) {
@@ -144,8 +159,8 @@ public class SakhiBackgroundService extends Service {
         }
     }
 
-    // 2. Aapka Original Direct Background Mic Monitor
-    private void startBackgroundAudioMonitor() {
+    // App khula ho toh SpeechRecognizer, band ho toh Raw Mic (Zero Popup, 100% Background!)
+    private void startSmartModeManager() {
         audioMonitorThread = new Thread(() -> {
             int sampleRate = 16000;
             int bufferSize = AudioRecord.getMinBufferSize(
@@ -155,40 +170,69 @@ public class SakhiBackgroundService extends Service {
             if (ActivityCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED) return;
 
-            AudioRecord recorder = null;
-            try {
-                recorder = new AudioRecord(MediaRecorder.AudioSource.MIC,
-                        sampleRate, AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT, bufferSize);
-                short[] buffer = new short[bufferSize];
-                recorder.startRecording();
+            short[] buffer = new short[bufferSize];
+            boolean wasForeground = false;
 
+            while (isServiceRunning) {
+                boolean nowForeground = isAppInForeground();
+
+                if (nowForeground) {
+                    if (!wasForeground) {
+                        wasForeground = true;
+                        mainHandler.post(this::startSpeechIfForeground);
+                    }
+                    try { Thread.sleep(400); } catch (InterruptedException ignored) {}
+                    continue;
+                }
+
+                // App background mein gaya -> SpeechRecognizer turant band karo (taaki popup na aaye!)
+                if (wasForeground) {
+                    wasForeground = false;
+                    mainHandler.post(() -> {
+                        try { if (speechRecognizer != null) speechRecognizer.cancel(); } catch (Exception ignored) {}
+                    });
+                    try { Thread.sleep(300); } catch (InterruptedException ignored) {}
+                }
+
+                // Ab Background Raw Mic chalu karo (sirf tez "HELP SAKHI!" par trigger)
+                AudioRecord recorder = null;
                 int loudFrames = 0;
-                while (isServiceRunning) {
-                    int read = recorder.read(buffer, 0, bufferSize);
-                    if (read > 0) {
-                        double sum = 0;
-                        for (int i = 0; i < read; i++) {
-                            sum += buffer[i] * buffer[i];
-                        }
-                        double rms = Math.sqrt(sum / read);
-                        if (rms > 4500) {
-                            loudFrames++;
-                            if (loudFrames >= 3) {
-                                loudFrames = 0;
-                                triggerSOSWithCooldown("Background Distress Shout Detected!");
+                try {
+                    recorder = new AudioRecord(MediaRecorder.AudioSource.MIC,
+                            sampleRate, AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT, bufferSize);
+
+                    if (recorder.getState() == AudioRecord.STATE_INITIALIZED) {
+                        recorder.startRecording();
+                        while (isServiceRunning && !isAppInForeground()) {
+                            int read = recorder.read(buffer, 0, bufferSize);
+                            if (read > 0) {
+                                double sum = 0;
+                                for (int i = 0; i < read; i++) {
+                                    sum += buffer[i] * buffer[i];
+                                }
+                                double rms = Math.sqrt(sum / read);
+                                // 11000: Normal baat pe call nahi lagega, tez "HELP SAKHI!" bolte hi lagega!
+                                if (rms > 11000) {
+                                    loudFrames++;
+                                    if (loudFrames >= 2) {
+                                        loudFrames = 0;
+                                        triggerSOSWithCooldown("Background Voice SOS!");
+                                    }
+                                } else {
+                                    loudFrames = Math.max(0, loudFrames - 1);
+                                }
                             }
-                        } else {
-                            loudFrames = Math.max(0, loudFrames - 1);
+                            Thread.sleep(80);
                         }
                     }
-                    Thread.sleep(100);
+                } catch (Exception ignored) {
+                } finally {
+                    if (recorder != null) {
+                        try { recorder.stop(); recorder.release(); } catch (Exception ignored) {}
+                    }
                 }
-            } catch (Exception ignored) {
-            } finally {
-                if (recorder != null) {
-                    try { recorder.stop(); recorder.release(); } catch (Exception ignored) {}
-                }
+                try { Thread.sleep(200); } catch (InterruptedException ignored) {}
             }
         });
         audioMonitorThread.start();
