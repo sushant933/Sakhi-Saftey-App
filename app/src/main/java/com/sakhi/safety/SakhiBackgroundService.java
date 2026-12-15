@@ -46,7 +46,7 @@ public class SakhiBackgroundService extends Service {
         prefs = getSharedPreferences("SakhiPrefs", MODE_PRIVATE);
         mainHandler = new Handler(Looper.getMainLooper());
         createNotificationChannel();
-        startForeground(1, buildNotification("Sakhi Guard Active: Say 'Help Sakhi' or 'Bachao Sakhi'"));
+        startForeground(1, buildNotification("Sakhi Guard Active: Say 'Help Sakhi'"));
 
         isServiceRunning = true;
         setupSpeechRecognizer();
@@ -83,11 +83,7 @@ public class SakhiBackgroundService extends Service {
             recognizerIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             recognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
             recognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
-            recognizerIntent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-            // Fast response settings: thoda sa bolte hi turant capture karega
-            recognizerIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 400L);
-            recognizerIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 400L);
-            recognizerIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 500L);
+            recognizerIntent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
 
             speechRecognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle params) {}
@@ -98,21 +94,16 @@ public class SakhiBackgroundService extends Service {
 
                 @Override
                 public void onError(int error) {
-                    restartListeningDelayed(300);
+                    restartListeningDelayed(400);
                 }
 
                 @Override
                 public void onResults(Bundle results) {
                     checkSpeechMatches(results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
-                    restartListeningDelayed(150);
+                    restartListeningDelayed(200);
                 }
 
-                @Override
-                public void onPartialResults(Bundle partialResults) {
-                    // Bolte hi beech mein hi turant trigger karega (bina wait kiye)
-                    checkSpeechMatches(partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
-                }
-
+                @Override public void onPartialResults(Bundle partialResults) {}
                 @Override public void onEvent(int eventType, Bundle params) {}
             });
         }
@@ -123,7 +114,7 @@ public class SakhiBackgroundService extends Service {
         try {
             speechRecognizer.startListening(recognizerIntent);
         } catch (Exception e) {
-            restartListeningDelayed(400);
+            restartListeningDelayed(500);
         }
     }
 
@@ -133,13 +124,13 @@ public class SakhiBackgroundService extends Service {
         mainHandler.postDelayed(this::startListeningLoop, delayMs);
     }
 
-    // Sirf "Help Sakhi" ya "Bachao Sakhi" bolne par hi trigger hoga (kisi aur word par nahi)
+    // Sirf confirmed "help sakhi" ya "bachao sakhi" par hi trigger hoga
     private void checkSpeechMatches(ArrayList<String> matches) {
         if (matches == null) return;
         for (String text : matches) {
             String lower = text.toLowerCase().trim();
-            boolean hasHelp = lower.contains("help") || lower.contains("bachao") || lower.contains("bachau");
-            boolean hasSakhi = lower.contains("sakhi") || lower.contains("saki") || lower.contains("saakhi");
+            boolean hasHelp = lower.contains("help") || lower.contains("bachao");
+            boolean hasSakhi = lower.contains("sakhi") || lower.contains("saki");
 
             if (hasHelp && hasSakhi) {
                 triggerSOSWithCooldown("Voice Command: " + text);
@@ -148,7 +139,6 @@ public class SakhiBackgroundService extends Service {
         }
     }
 
-    // Background mein mic session ko active aur sensitive rakhta hai (khud call nahi lagata)
     private void startBackgroundMicKeepAlive() {
         keepAliveMicThread = new Thread(() -> {
             int sampleRate = 16000;
@@ -169,7 +159,7 @@ public class SakhiBackgroundService extends Service {
                     recorder.startRecording();
                     while (isServiceRunning) {
                         recorder.read(buffer, 0, bufferSize);
-                        Thread.sleep(100);
+                        Thread.sleep(150);
                     }
                 }
             } catch (Exception ignored) {
