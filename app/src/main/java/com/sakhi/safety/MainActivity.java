@@ -1,8 +1,10 @@
 package com.sakhi.safety;
 
 import android.Manifest;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.location.Location;
@@ -25,6 +27,13 @@ public class MainActivity extends AppCompatActivity {
     private SharedPreferences prefs;
     private boolean isServiceRunning = false;
 
+    private final BroadcastReceiver voiceSosReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            triggerDirectSOS();
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -43,6 +52,13 @@ public class MainActivity extends AppCompatActivity {
         etPhone.setText(prefs.getString("emergency_number", ""));
         tvVoiceStatus.setText("Voice Command Ready: 'Help Sakhi' / 'Bachao Sakhi'");
         requestAllPermissions();
+
+        IntentFilter filter = new IntentFilter("SAKHI_VOICE_SOS");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(voiceSosReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(voiceSosReceiver, filter);
+        }
 
         btnSaveNumber.setOnClickListener(v -> {
             String num = etPhone.getText().toString().trim();
@@ -81,7 +97,6 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // SOS बटन सीधे यहीं से तुरंत काम करेगा, कभी नहीं अटकेगा
         btnSosNow.setOnClickListener(v -> triggerDirectSOS());
     }
 
@@ -91,7 +106,7 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "Pehle Emergency Number Save karein!", Toast.LENGTH_LONG).show();
             return;
         }
-        Toast.makeText(this, "Sending SOS & Calling...", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "SOS Triggered! Calling " + number, Toast.LENGTH_SHORT).show();
 
         String locationLink = "Location Unavailable";
         try {
@@ -131,5 +146,11 @@ public class MainActivity extends AppCompatActivity {
                 Manifest.permission.POST_NOTIFICATIONS
         };
         ActivityCompat.requestPermissions(this, permissions, 101);
+    }
+
+    @Override
+    protected void onDestroy() {
+        try { unregisterReceiver(voiceSosReceiver); } catch (Exception ignored) {}
+        super.onDestroy();
     }
 }
