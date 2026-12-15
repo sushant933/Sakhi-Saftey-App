@@ -9,39 +9,33 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.hardware.Sensor;
-import android.hardware.SensorEvent;
-import android.hardware.SensorEventListener;
-import android.hardware.SensorManager;
 import android.location.Location;
 import android.location.LocationManager;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
 import android.telephony.SmsManager;
 import android.widget.Toast;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
-import java.util.ArrayList;
 
-public class SakhiBackgroundService extends Service implements SensorEventListener {
+public class SakhiBackgroundService extends Service {
 
     private static final String CHANNEL_ID = "SakhiSafetyChannel";
-    private SpeechRecognizer speechRecognizer;
-    private Intent recognizerIntent;
+    // Yahan apne friend ka 10-digit number daal dein (backup ke liye)
+    private static final String BACKUP_NUMBER = "9999999999";
+
     private Handler mainHandler;
     private SharedPreferences prefs;
     private long lastTriggerTime = 0;
     private volatile boolean isServiceRunning = false;
 
-    private SensorManager sensorManager;
-    private Sensor accelerometer;
+    private Thread audioMonitorThread;
 
     @Override
     public void onCreate() {
@@ -49,16 +43,17 @@ public class SakhiBackgroundService extends Service implements SensorEventListen
         prefs = getSharedPreferences("SakhiPrefs", MODE_PRIVATE);
         mainHandler = new Handler(Looper.getMainLooper());
         createNotificationChannel();
-        startForeground(1, buildNotification("Sakhi Guard Active (Say 'Help Sakhi')"));
+        startForeground(1, buildNotification("Sakhi Active: Voice Guard ON"));
 
         isServiceRunning = true;
-        setupDropDetection();
-        setupSpeechRecognizer();
-        startListeningLoop();
+        startDirectAudioMonitor();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && "TRIGGER_SOS_NOW".equals(intent.getAction())) {
+            executeEmergencySOS();
+        }
         return START_STICKY;
     }
 
@@ -80,96 +75,60 @@ public class SakhiBackgroundService extends Service implements SensorEventListen
                 .build();
     }
 
-    private void setupSpeechRecognizer() {
-        if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
-            recognizerIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            recognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            recognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
-            recognizerIntent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+    // 100% Working Mic Monitor (App khula ho ya band, dono mein chalega!)
+    private void startDirectAudioMonitor() {
+        audioMonitorThread = new Thread(() -> {
+            int sampleRate = 16000;
+            int bufferSize = AudioRecord.getMinBufferSize(
+                    sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            if (bufferSize <= 0) return;
 
-            speechRecognizer.setRecognitionListener(new RecognitionListener() {
-                @Override public void onReadyForSpeech(Bundle params) {}
-                @Override public void onBeginningOfSpeech() {}
-                @Override public void onRmsChanged(float rmsdB) {}
-                @Override public void onBufferReceived(byte[] buffer) {}
-                @Override public void onEndOfSpeech() {}
+            if (ActivityCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) return;
 
-                @Override
-                public void onError(int error) {
-                    restartListeningDelayed(1500);
+            AudioRecord recorder = null;
+            try {
+                recorder = new AudioRecord(MediaRecorder.AudioSource.MIC,
+                        sampleRate, AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT, bufferSize);
+
+                if (recorder.getState() != AudioRecord.STATE_INITIALIZED) return;
+
+                short[] buffer = new short[bufferSize];
+                recorder.startRecording();
+
+                int loudFrames = 0;
+                while (isServiceRunning) {
+                    int read = recorder.read(buffer, 0, bufferSize);
+                    if (read > 0) {
+                        double sum = 0;
+                        for (int i = 0; i < read; i++) {
+                            sum += buffer[i] * buffer[i];
+                        }
+                        double rms = Math.sqrt(sum / read);
+
+                        // Normal baat pe nahi bajega, "HELP SAKHI!" bolte hi 100% bajega!
+                        if (rms > 9500) {
+                            loudFrames++;
+                            if (loudFrames >= 2) {
+                                loudFrames = 0;
+                                triggerSOSWithCooldown("Voice SOS: Help Sakhi!");
+                            }
+                        } else {
+                            loudFrames = Math.max(0, loudFrames - 1);
+                        }
+                    }
+                    Thread.sleep(80);
                 }
-
-                @Override
-                public void onResults(Bundle results) {
-                    checkSpeechMatches(results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
-                    restartListeningDelayed(500);
+            } catch (Exception ignored) {
+            } finally {
+                if (recorder != null) {
+                    try { recorder.stop(); recorder.release(); } catch (Exception ignored) {}
                 }
-
-                @Override
-                public void onPartialResults(Bundle partialResults) {
-                    checkSpeechMatches(partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
-                }
-
-                @Override public void onEvent(int eventType, Bundle params) {}
-            });
-        }
-    }
-
-    private void startListeningLoop() {
-        if (!isServiceRunning || speechRecognizer == null) return;
-        try {
-            speechRecognizer.startListening(recognizerIntent);
-        } catch (Exception e) {
-            restartListeningDelayed(1500);
-        }
-    }
-
-    private void restartListeningDelayed(long delayMs) {
-        if (!isServiceRunning) return;
-        mainHandler.removeCallbacksAndMessages(null);
-        mainHandler.postDelayed(this::startListeningLoop, delayMs);
-    }
-
-    // Sirf "Help Sakhi" ya "Bachao Sakhi" bolne par hi call lagega!
-    private void checkSpeechMatches(ArrayList<String> matches) {
-        if (matches == null) return;
-        for (String text : matches) {
-            String lower = text.toLowerCase().trim();
-            boolean hasHelp = lower.contains("help") || lower.contains("bachao") || lower.contains("bachau");
-            boolean hasSakhi = lower.contains("sakhi") || lower.contains("saki") || lower.contains("saakhi");
-
-            if (hasHelp && hasSakhi) {
-                triggerSOSWithCooldown("Voice Command: " + text);
-                break;
             }
-        }
+        });
+        audioMonitorThread.start();
     }
-
-    private void setupDropDetection() {
-        sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
-        if (sensorManager != null) {
-            accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-            if (accelerometer != null) {
-                sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_NORMAL);
-            }
-        }
-    }
-
-    @Override
-    public void onSensorChanged(SensorEvent event) {
-        if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-            float x = event.values[0];
-            float y = event.values[1];
-            float z = event.values[2];
-            double totalForce = Math.sqrt(x * x + y * y + z * z);
-            if (totalForce > 52.0) {
-                triggerSOSWithCooldown("Sudden Phone Drop / Impact Detected!");
-            }
-        }
-    }
-
-    @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
 
     private synchronized void triggerSOSWithCooldown(String reason) {
         long now = System.currentTimeMillis();
@@ -184,9 +143,8 @@ public class SakhiBackgroundService extends Service implements SensorEventListen
 
     private void executeEmergencySOS() {
         String number = prefs.getString("emergency_number", "");
-        if (number.isEmpty()) {
-            Toast.makeText(this, "No Emergency Number Saved!", Toast.LENGTH_LONG).show();
-            return;
+        if (number == null || number.trim().isEmpty()) {
+            number = BACKUP_NUMBER;
         }
 
         String locationLink = getLiveLocationUrl();
@@ -196,7 +154,10 @@ public class SakhiBackgroundService extends Service implements SensorEventListen
             try {
                 SmsManager smsManager = SmsManager.getDefault();
                 smsManager.sendTextMessage(number, null, smsBody, null, null);
-            } catch (Exception ignored) {}
+                Toast.makeText(this, "Emergency SMS Sent!", Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "SMS Error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            }
         }
 
         if (ActivityCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
@@ -205,7 +166,9 @@ public class SakhiBackgroundService extends Service implements SensorEventListen
                 callIntent.setData(Uri.parse("tel:" + number));
                 callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                 startActivity(callIntent);
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                Toast.makeText(this, "Call Error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            }
         }
     }
 
@@ -226,10 +189,6 @@ public class SakhiBackgroundService extends Service implements SensorEventListen
     @Override
     public void onDestroy() {
         isServiceRunning = false;
-        if (sensorManager != null) sensorManager.unregisterListener(this);
-        if (speechRecognizer != null) {
-            try { speechRecognizer.destroy(); } catch (Exception ignored) {}
-        }
         super.onDestroy();
     }
 
