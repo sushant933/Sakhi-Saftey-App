@@ -1,171 +1,202 @@
 package com.sakhi.safety;
 
 import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.media.AudioFormat;
-import android.media.AudioRecord;
-import android.media.MediaRecorder;
+import android.location.Location;
+import android.location.LocationManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.TextView;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.telephony.SmsManager;
 import android.widget.Toast;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
+import androidx.core.app.NotificationCompat;
+import java.util.ArrayList;
 
-public class MainActivity extends AppCompatActivity {
+public class SakhiBackgroundService extends Service {
 
-    private EditText etPhone;
-    private TextView tvStatus, tvVoiceStatus;
+    private static final String CHANNEL_ID = "SakhiSafetyChannel";
+    private SpeechRecognizer speechRecognizer;
+    private Intent recognizerIntent;
+    private Handler mainHandler;
     private SharedPreferences prefs;
-    private boolean isServiceRunning = false;
+    private long lastTriggerTime = 0;
+    private volatile boolean isServiceRunning = false;
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_main);
-
+    public void onCreate() {
+        super.onCreate();
         prefs = getSharedPreferences("SakhiPrefs", MODE_PRIVATE);
-        etPhone = findViewById(R.id.etPhone);
-        tvStatus = findViewById(R.id.tvStatus);
-        tvVoiceStatus = findViewById(R.id.tvVoiceStatus);
+        mainHandler = new Handler(Looper.getMainLooper());
+        createNotificationChannel();
+        startForeground(1, buildNotification("Sakhi Guard Active: Say 'Help Sakhi'"));
 
-        Button btnSaveNumber = findViewById(R.id.btnSaveNumber);
-        Button btnRegisterVoice = findViewById(R.id.btnRegisterVoice);
-        Button btnToggleService = findViewById(R.id.btnToggleService);
-        Button btnSosNow = findViewById(R.id.btnSosNow);
-
-        etPhone.setText(prefs.getString("emergency_number", ""));
-        updateVoiceStatusText();
-        requestAllPermissions();
-
-        btnSaveNumber.setOnClickListener(v -> {
-            String num = etPhone.getText().toString().trim();
-            if (num.isEmpty()) {
-                Toast.makeText(this, "Please enter a valid number", Toast.LENGTH_SHORT).show();
-            } else {
-                prefs.edit().putString("emergency_number", num).apply();
-                Toast.makeText(this, "Emergency Number Saved!", Toast.LENGTH_SHORT).show();
-            }
-        });
-
-        btnRegisterVoice.setOnClickListener(v -> recordOwnerVoiceprint());
-
-        btnToggleService.setOnClickListener(v -> {
-            Intent serviceIntent = new Intent(this, SakhiBackgroundService.class);
-            if (!isServiceRunning) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(serviceIntent);
-                } else {
-                    startService(serviceIntent);
-                }
-                isServiceRunning = true;
-                btnToggleService.setText("STOP BACKGROUND PROTECTION");
-                tvStatus.setText("Protection Status: ACTIVE (Listening in Background)");
-                tvStatus.setTextColor(0xFF4CAF50);
-            } else {
-                stopService(serviceIntent);
-                isServiceRunning = false;
-                btnToggleService.setText("START BACKGROUND PROTECTION");
-                tvStatus.setText("Protection Status: OFF");
-                tvStatus.setTextColor(0xFFA0A0B8);
-            }
-        });
-
-        btnSosNow.setOnClickListener(v -> {
-            Intent sosIntent = new Intent(this, SakhiBackgroundService.class);
-            sosIntent.setAction("TRIGGER_SOS_NOW");
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(sosIntent);
-            } else {
-                startService(sosIntent);
-            }
-        });
+        isServiceRunning = true;
+        setupSpeechRecognizer();
+        startListeningLoop();
     }
 
-    private void recordOwnerVoiceprint() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestAllPermissions();
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && "TRIGGER_SOS_NOW".equals(intent.getAction())) {
+            executeEmergencySOS();
+        }
+        return START_STICKY;
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID, "Sakhi Safety Service", NotificationManager.IMPORTANCE_LOW);
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) manager.createNotificationChannel(channel);
+        }
+    }
+
+    private Notification buildNotification(String text) {
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle("Sakhi Women Safety")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setOngoing(true)
+                .build();
+    }
+
+    private void setupSpeechRecognizer() {
+        if (SpeechRecognizer.isRecognitionAvailable(this)) {
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            recognizerIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            recognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            recognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
+            recognizerIntent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
+
+            speechRecognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle params) {}
+                @Override public void onBeginningOfSpeech() {}
+                @Override public void onRmsChanged(float rmsdB) {}
+                @Override public void onBufferReceived(byte[] buffer) {}
+                @Override public void onEndOfSpeech() {}
+
+                @Override
+                public void onError(int error) {
+                    restartListeningDelayed(300);
+                }
+
+                @Override
+                public void onResults(Bundle results) {
+                    checkSpeechMatches(results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
+                    restartListeningDelayed(150);
+                }
+
+                @Override public void onPartialResults(Bundle partialResults) {}
+                @Override public void onEvent(int eventType, Bundle params) {}
+            });
+        }
+    }
+
+    private void startListeningLoop() {
+        if (!isServiceRunning || speechRecognizer == null) return;
+        try {
+            speechRecognizer.startListening(recognizerIntent);
+        } catch (Exception e) {
+            restartListeningDelayed(400);
+        }
+    }
+
+    private void restartListeningDelayed(long delayMs) {
+        if (!isServiceRunning) return;
+        mainHandler.removeCallbacksAndMessages(null);
+        mainHandler.postDelayed(this::startListeningLoop, delayMs);
+    }
+
+    // Sirf exact "help sakhi" ya "bachao sakhi" bolne par hi call lagega (khansne par kabhi nahi!)
+    private void checkSpeechMatches(ArrayList<String> matches) {
+        if (matches == null) return;
+        for (String text : matches) {
+            String lower = text.toLowerCase().trim();
+            if (lower.contains("help sakhi") || lower.contains("bachao sakhi") || lower.contains("bachau sakhi")) {
+                triggerSOSWithCooldown("Voice Command: " + text);
+                break;
+            }
+        }
+    }
+
+    private synchronized void triggerSOSWithCooldown(String reason) {
+        long now = System.currentTimeMillis();
+        if (now - lastTriggerTime > 10000) {
+            lastTriggerTime = now;
+            mainHandler.post(() -> {
+                Toast.makeText(this, "SOS TRIGGERED: " + reason, Toast.LENGTH_LONG).show();
+                executeEmergencySOS();
+            });
+        }
+    }
+
+    private void executeEmergencySOS() {
+        String number = prefs.getString("emergency_number", "");
+        if (number.isEmpty()) {
+            Toast.makeText(this, "No Emergency Number Saved!", Toast.LENGTH_LONG).show();
             return;
         }
-        tvVoiceStatus.setText("Listening... Speak 'Help Sakhi' clearly for 3 seconds!");
-        new Thread(() -> {
+
+        String locationLink = getLiveLocationUrl();
+        String smsBody = "EMERGENCY SOS from Sakhi App! I need help immediately. Live Location: " + locationLink;
+
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
             try {
-                int sampleRate = 16000;
-                int bufferSize = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-                AudioRecord recorder = new AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferSize);
-                short[] buffer = new short[sampleRate * 3];
-                recorder.startRecording();
-                int read = recorder.read(buffer, 0, buffer.length);
-                recorder.stop();
-                recorder.release();
+                SmsManager smsManager = SmsManager.getDefault();
+                smsManager.sendTextMessage(number, null, smsBody, null, null);
+            } catch (Exception ignored) {}
+        }
 
-                double zcrSum = 0;
-                double rmsSum = 0;
-                int voicedFrames = 0;
-                int frameSize = 512;
-
-                for (int i = 0; i + frameSize < read; i += frameSize) {
-                    double energy = 0;
-                    int zeroCrossings = 0;
-                    for (int j = 0; j < frameSize; j++) {
-                        double val = buffer[i + j] / 32768.0;
-                        energy += val * val;
-                        if (j > 0 && ((buffer[i + j] >= 0 && buffer[i + j - 1] < 0) || (buffer[i + j] < 0 && buffer[i + j - 1] >= 0))) {
-                            zeroCrossings++;
-                        }
-                    }
-                    double rms = Math.sqrt(energy / frameSize);
-                    if (rms > 0.02) {
-                        rmsSum += rms;
-                        zcrSum += (double) zeroCrossings / frameSize;
-                        voicedFrames++;
-                    }
-                }
-
-                float avgZcr = voicedFrames > 0 ? (float) (zcrSum / voicedFrames) : 0.1f;
-                float avgRms = voicedFrames > 0 ? (float) (rmsSum / voicedFrames) : 0.05f;
-
-                prefs.edit()
-                        .putBoolean("voice_registered", true)
-                        .putFloat("owner_zcr", avgZcr)
-                        .putFloat("owner_rms", avgRms)
-                        .apply();
-
-                new Handler(Looper.getMainLooper()).post(() -> {
-                    updateVoiceStatusText();
-                    Toast.makeText(this, "Owner Voiceprint Locked Successfully!", Toast.LENGTH_LONG).show();
-                });
-            } catch (Exception e) {
-                new Handler(Looper.getMainLooper()).post(() ->
-                        Toast.makeText(this, "Mic busy, stop background service first & retry.", Toast.LENGTH_SHORT).show()
-                );
-            }
-        }).start();
-    }
-
-    private void updateVoiceStatusText() {
-        if (prefs.getBoolean("voice_registered", false)) {
-            tvVoiceStatus.setText("Voice Lock: REGISTERED (Only Owner Voice Triggers SOS)");
-        } else {
-            tvVoiceStatus.setText("Voice Lock: Not Registered (Tap above to lock your voice)");
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
+            try {
+                Intent callIntent = new Intent(Intent.ACTION_CALL);
+                callIntent.setData(Uri.parse("tel:" + number));
+                callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                startActivity(callIntent);
+            } catch (Exception ignored) {}
         }
     }
 
-    private void requestAllPermissions() {
-        String[] permissions = {
-                Manifest.permission.RECORD_AUDIO,
-                Manifest.permission.CALL_PHONE,
-                Manifest.permission.SEND_SMS,
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.POST_NOTIFICATIONS
-        };
-        ActivityCompat.requestPermissions(this, permissions, 101);
+    private String getLiveLocationUrl() {
+        try {
+            LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (lm != null && ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                Location loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+                if (loc == null) loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+                if (loc != null) {
+                    return "https://maps.google.com/?q=" + loc.getLatitude() + "," + loc.getLongitude();
+                }
+            }
+        } catch (Exception ignored) {}
+        return "Location Unavailable";
+    }
+
+    @Override
+    public void onDestroy() {
+        isServiceRunning = false;
+        if (speechRecognizer != null) {
+            try { speechRecognizer.destroy(); } catch (Exception ignored) {}
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
     }
 }
