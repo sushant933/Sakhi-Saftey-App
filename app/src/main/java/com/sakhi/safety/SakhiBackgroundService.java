@@ -1,17 +1,10 @@
 package com.sakhi.safety;
 
-import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
-import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
-import android.location.Location;
-import android.location.LocationManager;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -20,9 +13,7 @@ import android.os.Looper;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
-import android.telephony.SmsManager;
 import android.widget.Toast;
-import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import java.util.ArrayList;
 
@@ -31,25 +22,18 @@ public class SakhiBackgroundService extends Service {
     private static final String CHANNEL_ID = "SakhiSafetyChannel";
     private SpeechRecognizer speechRecognizer;
     private Handler mainHandler;
-    private SharedPreferences prefs;
     private long lastTriggerTime = 0;
     private boolean isServiceRunning = false;
 
     @Override
     public void onCreate() {
         super.onCreate();
-        prefs = getSharedPreferences("SakhiPrefs", MODE_PRIVATE);
         mainHandler = new Handler(Looper.getMainLooper());
         createNotificationChannel();
-        startForeground(1, buildNotification("Sakhi Guard ON: Say 'Help' or 'Bachao'"));
+        startForeground(1, buildNotification("Sakhi Guard ON: Say 'Help Sakhi'"));
 
         isServiceRunning = true;
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            Toast.makeText(this, "ERROR: Google Speech Service Not Available on Phone!", Toast.LENGTH_LONG).show();
-        } else {
-            Toast.makeText(this, "Sakhi Mic Listening Started...", Toast.LENGTH_SHORT).show();
-            startFreshListening();
-        }
+        startFreshListening();
     }
 
     @Override
@@ -99,10 +83,6 @@ public class SakhiBackgroundService extends Service {
 
                     @Override
                     public void onError(int error) {
-                        // Error 6 = No speech, Error 7 = No match (ye normal hain, inka popup nahi dikhayenge)
-                        if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                            Toast.makeText(SakhiBackgroundService.this, "Mic Error Code: " + error, Toast.LENGTH_SHORT).show();
-                        }
                         scheduleNextListen(700);
                     }
 
@@ -122,7 +102,6 @@ public class SakhiBackgroundService extends Service {
 
                 speechRecognizer.startListening(recognizerIntent);
             } catch (Exception e) {
-                Toast.makeText(this, "Mic Exception: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                 scheduleNextListen(1200);
             }
         });
@@ -146,49 +125,14 @@ public class SakhiBackgroundService extends Service {
                 long now = System.currentTimeMillis();
                 if (now - lastTriggerTime > 6000) {
                     lastTriggerTime = now;
-                    mainHandler.post(this::executeSOS);
+                    mainHandler.post(() -> {
+                        Intent broadcast = new Intent("SAKHI_VOICE_SOS");
+                        broadcast.setPackage(getPackageName());
+                        sendBroadcast(broadcast);
+                    });
                     scheduleNextListen(8000);
                 }
                 break;
-            }
-        }
-    }
-
-    private void executeSOS() {
-        String number = prefs.getString("emergency_number", "");
-        if (number.isEmpty()) {
-            Toast.makeText(this, "Save Emergency Number First!", Toast.LENGTH_LONG).show();
-            return;
-        }
-
-        String locationLink = "Location Unavailable";
-        try {
-            LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
-            if (lm != null && ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                Location loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-                if (loc == null) loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
-                if (loc != null) {
-                    locationLink = "https://maps.google.com/?q=" + loc.getLatitude() + "," + loc.getLongitude();
-                }
-            }
-        } catch (Exception ignored) {}
-
-        String smsBody = "EMERGENCY SOS from Sakhi App! I need help immediately. Live Location: " + locationLink;
-
-        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
-            try {
-                SmsManager.getDefault().sendTextMessage(number, null, smsBody, null, null);
-            } catch (Exception ignored) {}
-        }
-
-        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
-            try {
-                Intent callIntent = new Intent(Intent.ACTION_CALL);
-                callIntent.setData(Uri.parse("tel:" + number));
-                callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(callIntent);
-            } catch (Exception e) {
-                Toast.makeText(this, "Call Blocked: Enable 'Display over other apps'", Toast.LENGTH_LONG).show();
             }
         }
     }
