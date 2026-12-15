@@ -122,7 +122,6 @@ public class SakhiBackgroundService extends Service {
         mainHandler.postDelayed(this::startListeningLoop, delayMs);
     }
 
-    // Sirf exact "help sakhi" ya "bachao sakhi" bolne par hi call lagega (khansne par kabhi nahi!)
     private void checkSpeechMatches(ArrayList<String> matches) {
         if (matches == null) return;
         for (String text : matches) {
